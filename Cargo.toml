@@ -1,0 +1,11 @@
+[package]
+name = "analog-actions"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ctrlc = "3.5.3"
+evdev = "0.13.2"
+libloading = "0.8"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"

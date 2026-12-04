@@ -1,0 +1,99 @@
+# analog-actions configuration
+#
+# Each [[binding]] attaches an action to a key. Fields other than `key`,
+# `action` and `swallow` are parameters for that action (see src/actions.rs
+# for the full list per action; mistyped parameters are rejected at startup).
+#
+# Pressure is 0.00 (up) to 1.00 (bottomed out).
+
+[settings]
+poll_interval_ms = 1          # how often to read the keyboard
+toggle_key = "ScrollLock"     # turns everything on/off ("" = no toggle key)
+# keyboard = "/dev/input/event5"   # omit to auto-detect your Wooting
+
+# ----------------------------------------------------------------
+# all is claudespeak, 
+# this is my config below for rapid trigger that increases sensitivity 
+# based on how long it's been since the last press/release
+
+[[binding]]
+key = "A"
+action = "key"
+rapid_trigger = true
+speed_adjust = true
+frequency_adjust = true
+freq_factor = 0.1
+freq_minticks = 25.0
+freq_maxticks = 75.0
+actuation = 0.5
+speed_actuation = 0.1
+release = 0.19
+speed_release = 0.04
+downsensitivity = 0.2
+speed_downsensitivity = 0.1
+upsensitivity = 0.2
+speed_upsensitivity = 0.1
+
+[[binding]]
+key = "S"
+action = "key"
+rapid_trigger = true
+speed_adjust = true
+frequency_adjust = true
+freq_factor = 0.1
+freq_minticks = 25.0
+freq_maxticks = 75.0
+actuation = 0.5
+speed_actuation = 0.1
+release = 0.19
+speed_release = 0.04
+downsensitivity = 0.2
+speed_downsensitivity = 0.1
+upsensitivity = 0.2
+speed_upsensitivity = 0.1
+
+# ----------------------------------------------------------------------- examples
+# Uncomment and adapt. Keys used here are only swallowed while the program is on.
+
+# Mouse buttons with custom actuation (light press = click):
+# [[binding]]
+# key = "U"
+# action = "key"
+# output = "MouseLeft"
+# actuation = 0.25
+# release = 0.15
+#
+# [[binding]]
+# key = "O"
+# action = "key"
+# output = "MouseRight"
+# actuation = 0.25
+
+# Rapid trigger on a normal key (press/release follow your finger):
+# [[binding]]
+# key = "Space"
+# action = "key"
+# actuation = 0.4
+# rapid_trigger = true
+# sensitivity = 0.06
+# release = 0.08
+
+# Analog scrolling:
+# [[binding]]
+# key = "N"
+# action = "scroll"
+# direction = 1.0
+# speed = 15
+#
+# [[binding]]
+# key = "M"
+# action = "scroll"
+# direction = -1.0
+# speed = 15
+
+# Print the key's pressure to the terminal (to pick thresholds), without
+# hiding the key's normal keystroke:
+# [[binding]]
+# key = "H"
+# action = "debug"
+# swallow = false
