@@ -16,17 +16,32 @@ pub struct Config {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// How often to poll the keyboard, in milliseconds.
-    pub poll_interval_ms: u64,
+    /// Longest the loop waits for a keyboard report before running the actions
+    /// anyway on the last known state. Reports normally drive the loop; this only
+    /// matters for time-based actions while nothing changes. (Old name: `poll_interval_ms`.)
+    #[serde(alias = "poll_interval_ms")]
+    pub idle_tick_ms: u64,
     /// Key that turns the whole thing on/off. Empty string = no toggle key.
     pub toggle_key: String,
     /// evdev device to grab, e.g. "/dev/input/event5". Omit to auto-detect.
     pub keyboard: Option<String>,
+    /// The Wooting analog interface to read, e.g. "/dev/hidraw3" (see --list-devices).
+    /// Omit to auto-detect.
+    pub analog_device: Option<String>,
+    /// SCHED_FIFO priority 1..=99 for the main loop, or 0 for normal scheduling.
+    /// Needs root, CAP_SYS_NICE or an `rtprio` limit; falls back with a warning.
+    pub realtime_priority: u8,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { poll_interval_ms: 1, toggle_key: "ScrollLock".into(), keyboard: None }
+        Settings {
+            idle_tick_ms: 1,
+            toggle_key: "ScrollLock".into(),
+            keyboard: None,
+            analog_device: None,
+            realtime_priority: 0,
+        }
     }
 }
 
@@ -48,6 +63,8 @@ fn yes() -> bool {
 
 /// A ready-to-run binding.
 pub struct Binding {
+    /// The key name as written in the config; handy in your own diagnostics.
+    #[allow(dead_code)]
     pub name: String,
     pub hid: u16,
     pub action: Box<dyn Action>,
@@ -135,5 +152,14 @@ mod tests {
     #[test]
     fn typos_in_settings_are_rejected() {
         assert!(toml::from_str::<Config>("[settings]\npoll_interval = 3").is_err());
+    }
+
+    #[test]
+    fn old_poll_interval_name_still_works() {
+        let c: Config = toml::from_str("[settings]\npoll_interval_ms = 4").unwrap();
+        assert_eq!(c.settings.idle_tick_ms, 4);
+        let c: Config = toml::from_str("[settings]\nidle_tick_ms = 3\nrealtime_priority = 40\nanalog_device = \"/dev/hidraw3\"").unwrap();
+        assert_eq!((c.settings.idle_tick_ms, c.settings.realtime_priority), (3, 40));
+        assert_eq!(c.settings.analog_device.as_deref(), Some("/dev/hidraw3"));
     }
 }

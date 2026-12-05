@@ -6,6 +6,11 @@ edition = "2024"
 [dependencies]
 ctrlc = "3.5.3"
 evdev = "0.13.2"
-libloading = "0.8"
+libc = "0.2"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,1 +1,0 @@
-I use this to get rapid trigger that increases sensitivity based on time from last press/release. If you're looking here for some reason you can also move mouse and scroll(? haven't tested). 

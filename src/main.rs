@@ -5,14 +5,14 @@
 //!   actions.rs  the Action trait, built-in actions and the registry (add yours here)
 //!   output.rs   what actions can do (mouse, scroll, keys), device-free
 //!   keys.rs     key-name table (config name <-> HID <-> evdev)
-//!   sdk.rs      Wooting Analog SDK binding
+//!   hid.rs      reads the keyboard's analog interface directly (report-synchronous)
 //!   main.rs     devices, keyboard grab and the main loop
 
 mod actions;
 mod config;
+mod hid;
 mod keys;
 mod output;
-mod sdk;
 
 use actions::KeyState;
 use config::Binding;
@@ -28,31 +28,116 @@ use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const USAGE: &str = "usage: analog-actions [--config FILE] [--keyboard /dev/input/eventN] [--list-actions]";
+const USAGE: &str = "usage: analog-actions [--config FILE] [--keyboard /dev/input/eventN] \
+[--analog-device /dev/hidrawN]\n       analog-actions --list-actions | --list-devices | --probe";
 
+#[derive(Default)]
 struct Args {
     config: Option<PathBuf>,
     keyboard: Option<String>,
+    analog_device: Option<String>,
+    probe: bool,
 }
 
 fn parse_args() -> Result<Args> {
-    let mut args = Args { config: None, keyboard: None };
+    let mut args = Args::default();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--auto" | "-a" => {},
             "--config" | "-c" => args.config = Some(it.next().ok_or(USAGE)?.into()),
             "--keyboard" | "-k" => args.keyboard = Some(it.next().ok_or(USAGE)?),
+            "--analog-device" | "-a" => args.analog_device = Some(it.next().ok_or(USAGE)?),
+            "--probe" => args.probe = true,
             "--list-actions" => {
                 for (name, _) in actions::REGISTRY {
                     println!("{name}");
                 }
                 std::process::exit(0);
             }
+            "--list-devices" => {
+                list_devices();
+                std::process::exit(0);
+            }
             _ => return Err(USAGE.into()),
         }
     }
     Ok(args)
+}
+
+fn list_devices() {
+    let all = hid::enumerate();
+    let wooting: Vec<_> = all.iter().filter(|c| c.vid == hid::WOOTING_VID || c.flavor.is_some()).collect();
+    if wooting.is_empty() {
+        println!("no Wooting HID interfaces found under /sys/class/hidraw");
+        return;
+    }
+    for c in wooting {
+        let kind = match c.flavor {
+            Some(hid::Flavor::V2) => "analog v2  <- usable",
+            Some(hid::Flavor::V1 { .. }) => "analog v1  <- usable",
+            None => "other interface",
+        };
+        println!(
+            "{}  {:04x}:{:04x}  usage page 0x{:04X}  {}  [{}]",
+            c.node.display(),
+            c.vid,
+            c.pid,
+            c.usage_page,
+            kind,
+            c.name
+        );
+    }
+}
+
+/// Show what the keyboard really sends: reports per second and the gaps between them.
+/// Hold a key half-pressed to see whether reports keep coming while nothing changes.
+fn probe(mut dev: hid::AnalogDevice) -> Result<()> {
+    eprintln!("Probing {} ({}). Press and hold keys; Ctrl+C stops.", dev.node.display(), dev.name);
+    let running = Arc::new(AtomicBool::new(true));
+    {
+        let running = running.clone();
+        ctrlc::set_handler(move || running.store(false, Ordering::SeqCst))?;
+    }
+    let mut snap = hid::Snapshot::default();
+    let mut last_report: Option<Instant> = None;
+    let (mut reports, mut gaps) = (0u32, 0u32);
+    let (mut gap_sum, mut gap_min, mut gap_max) = (Duration::ZERO, Duration::MAX, Duration::ZERO);
+    let mut window = Instant::now();
+    while running.load(Ordering::SeqCst) {
+        if dev.wait(Duration::from_millis(50), &mut snap)? == hid::Wake::Report {
+            let now = Instant::now();
+            if let Some(prev) = last_report {
+                let g = now.duration_since(prev);
+                gap_sum += g;
+                gap_min = gap_min.min(g);
+                gap_max = gap_max.max(g);
+                gaps += 1;
+            }
+            last_report = Some(now);
+            reports += 1;
+        }
+        if window.elapsed() >= Duration::from_secs(1) {
+            let pressed: Vec<String> = snap.pressed().map(|(k, v)| format!("0x{k:02X}={v:.2}")).collect();
+            let gap_text = if gaps > 0 {
+                format!(
+                    "gap min/avg/max {}/{}/{} us",
+                    gap_min.as_micros(),
+                    (gap_sum / gaps).as_micros(),
+                    gap_max.as_micros()
+                )
+            } else {
+                "gap n/a".to_string()
+            };
+            println!("{reports:>5} reports/s  {gap_text:<40}  pressed: [{}]", pressed.join(" "));
+            reports = 0;
+            gaps = 0;
+            gap_sum = Duration::ZERO;
+            gap_min = Duration::MAX;
+            gap_max = Duration::ZERO;
+            window = Instant::now();
+        }
+    }
+    Ok(())
 }
 
 fn find_config(explicit: Option<PathBuf>) -> Result<PathBuf> {
@@ -122,10 +207,17 @@ impl Sink {
 
 fn main() -> Result<()> {
     let args = parse_args()?;
+
+    if args.probe {
+        return probe(hid::AnalogDevice::open(args.analog_device.as_deref())?);
+    }
+
     let config_path = find_config(args.config)?;
     let cfg = config::load(&config_path)?;
     let settings_keyboard = cfg.settings.keyboard.clone();
-    let poll = Duration::from_millis(cfg.settings.poll_interval_ms.max(1));
+    let settings_analog = cfg.settings.analog_device.clone();
+    let idle_tick = Duration::from_millis(cfg.settings.idle_tick_ms.max(1));
+    let realtime = cfg.settings.realtime_priority.min(99);
     let toggle = match cfg.settings.toggle_key.as_str() {
         "" => None,
         name => Some(
@@ -140,7 +232,8 @@ fn main() -> Result<()> {
     }
     eprintln!("Loaded {} binding(s) from {}", bindings.len(), config_path.display());
 
-    let sdk = sdk::Sdk::load()?;
+    let mut dev = hid::AnalogDevice::open(args.analog_device.as_deref().or(settings_analog.as_deref()))?;
+    eprintln!("Reading analog data from {} ({})", dev.node.display(), dev.name);
 
     let mut kbd = open_keyboard(args.keyboard.as_deref().or(settings_keyboard.as_deref()))?;
     eprintln!("Using keyboard: {}", kbd.name().unwrap_or("?"));
@@ -188,7 +281,7 @@ fn main() -> Result<()> {
         ctrlc::set_handler(move || running.store(false, Ordering::SeqCst))?;
     }
 
-    // Grab last, so config/SDK/device errors above never leave the keyboard grabbed.
+    // Grab last, so config/device errors above never leave the keyboard grabbed.
     kbd.grab()?;
     {
         let swallowed: HashSet<u16> = bindings.iter().filter_map(|b| b.swallow).map(|k| k.code()).collect();
@@ -228,18 +321,35 @@ fn main() -> Result<()> {
         });
     }
 
+    if realtime > 0 {
+        match hid::set_realtime(i32::from(realtime)) {
+            Ok(()) => eprintln!("Real-time scheduling enabled (SCHED_FIFO, priority {realtime})"),
+            Err(e) => eprintln!(
+                "warning: could not enable real-time scheduling ({e}); continuing normally. \
+                 It needs root, CAP_SYS_NICE or a raised `rtprio` limit."
+            ),
+        }
+    }
+
     eprintln!(
         "Running. {}Ctrl+C quits.",
         if toggle.is_some() { "Toggle key switches on/off. " } else { "" }
     );
 
-    // Main loop.
+    // Main loop: sleep inside the kernel until the keyboard sends a report, then
+    // run every action on it immediately. If no report arrives within `idle_tick`
+    // the actions still run once on the last known state, so time-based actions
+    // (mouse movement, scrolling) keep going while a key is held steady.
     let mut out = Output::default();
-    let mut warned: HashSet<(u16, i32)> = HashSet::new();
+    let mut snap = hid::Snapshot::default();
     let mut was_active = true;
     let mut last = Instant::now();
+    let mut device_error = None;
     while running.load(Ordering::SeqCst) {
-        std::thread::sleep(poll);
+        if let Err(e) = dev.wait(idle_tick, &mut snap) {
+            device_error = Some(e);
+            break;
+        }
         let now = Instant::now();
         let dt = now.duration_since(last).as_secs_f32();
         last = now;
@@ -255,15 +365,7 @@ fn main() -> Result<()> {
             }
         } else {
             for b in &mut bindings {
-                let pressure = match sdk.read(b.hid) {
-                    Ok(p) => p,
-                    Err(code) => {
-                        if warned.insert((b.hid, code)) {
-                            eprintln!("warning: reading key {} failed (SDK code {code})", b.name);
-                        }
-                        0.0
-                    }
-                };
+                let pressure = snap.pressure(b.hid);
                 b.action.update(&KeyState { pressure, prev: b.prev, dt, hid: b.hid }, &mut out);
                 b.prev = pressure;
             }
@@ -276,5 +378,8 @@ fn main() -> Result<()> {
     out.release_all();
     sink.flush(&mut out)?;
     // The keyboard grab is released automatically when the process exits.
-    Ok(())
+    match device_error {
+        Some(e) => Err(format!("lost the keyboard's analog interface: {e}").into()),
+        None => Ok(()),
+    }
 }

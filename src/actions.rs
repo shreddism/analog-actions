@@ -71,6 +71,7 @@ pub const REGISTRY: &[(&str, Builder)] = &[
     ("scroll", Scroll::build),
     ("key", KeyAction::build),
     ("debug", |_| Ok(Box::new(FnAction(debug_print)))),
+    // ("my_action", |_| Ok(Box::new(FnAction(my_action)))),
 ];
 
 // ------------------------------------------------------------------ parameters
@@ -260,7 +261,7 @@ struct KeyAction {
     freq_minticks: f32,
     freq_maxticks: f32,
     freq_factor: f32,
-    rt_ticks: f32,
+    fr_ticks: f32,
 }
 
 impl KeyAction {
@@ -274,8 +275,6 @@ impl KeyAction {
         let rapid = p.bool("rapid_trigger", false)?;
         let downsensitivity = check_range("downsensitivity", p.f32("downsensitivity", 0.08)?, 0.01, 1.0)?;
         let upsensitivity = check_range("upsensitivity", p.f32("upsensitivity", 0.08)?, 0.01, 1.0)?;
-        let rt_lowerdeadzone = check_range("rt_lowerdeadzone", p.f32("rt_lowerdeadzone", 1.0)?, 0.01, 1.0)?;
-        let rt_upperdeadzone = check_range("rt_upperdeadzone", p.f32("rt_upperdeadzone", 0.0)?, 0.00, 0.99)?;
         let speed = p.bool("speed_adjust", false)?;
         let speed_threshold = check_range("speed_threshold", p.f32("speed_threshold", 0.10)?, 0.01, 1.0)?;
         let speed_actuation = check_range("speed_actuation", p.f32("speed_actuation", actuation)?, 0.01, 1.0)?;
@@ -286,6 +285,9 @@ impl KeyAction {
         let freq_factor = p.f32("freq_factor", 1.0)?;
         let freq_minticks = p.f32("freq_minticks", 0.0)?;
         let freq_maxticks = (p.f32("freq_maxticks", 0.0)?).max(freq_minticks + 0.01);
+
+        let rt_lowerdeadzone = check_range("rt_lowerdeadzone", p.f32("rt_lowerdeadzone", 1.0)?, 0.01, 1.0)?;
+        let rt_upperdeadzone = check_range("rt_upperdeadzone", p.f32("rt_upperdeadzone", 0.0)?, 0.0, release.min(speed_release))?;
         Ok(Box::new(KeyAction {
             output,
             actuation,
@@ -312,7 +314,7 @@ impl KeyAction {
             freq_factor,
             freq_minticks,
             freq_maxticks,
-            rt_ticks: 0.0,
+            fr_ticks: 0.0,
         }))
     }
 }
@@ -330,17 +332,20 @@ impl Action for KeyAction {
             self.adj_upsensitivity = ((1.0 - scale) * self.upsensitivity) + (scale * self.speed_upsensitivity);
         }
         else {
+            self.adj_actuation = self.actuation;
+            self.adj_release = self.release;
             self.adj_downsensitivity = self.downsensitivity;
             self.adj_upsensitivity = self.upsensitivity;
         }
 
-        if self.freq && self.rt_live {
-            self.rt_ticks += 1.0;
-            let scale: f32 = 1.0 - ((self.rt_ticks - self.freq_minticks) / (self.freq_maxticks - self.freq_minticks)).clamp(0.0, 1.0);
+        if self.freq {
+            self.fr_ticks += 1.0;
+            let scale: f32 = 1.0 - ((self.fr_ticks - self.freq_minticks) / (self.freq_maxticks - self.freq_minticks)).clamp(0.0, 1.0);
             let scaled_factor: f32 = (1.0 - scale) * 1.0 + (scale) * (self.freq_factor);
             self.adj_downsensitivity *= scaled_factor;
             self.adj_upsensitivity *= scaled_factor;
         }
+
 
         if self.down {
             self.extreme = self.extreme.max(p);
@@ -348,7 +353,7 @@ impl Action for KeyAction {
             let rt_release = self.rapid && p <= self.extreme - self.adj_upsensitivity;
             if hard_release || rt_release {
                 if self.down {
-                    self.rt_ticks = 0.0;
+                    self.fr_ticks = 0.0;
                 }
                 self.down = false;
                 self.rt_live = rt_release && !hard_release;
@@ -361,7 +366,7 @@ impl Action for KeyAction {
                 self.rt_live = false;
             } else if p >= self.extreme + self.adj_downsensitivity || p >= self.rt_lowerdeadzone {
                 if !self.down {
-                    self.rt_ticks = 0.0;
+                    self.fr_ticks = 0.0;
                 }
                 self.down = true;
                 self.extreme = p;
@@ -371,7 +376,7 @@ impl Action for KeyAction {
             self.down = true;
             self.extreme = p;
             self.rt_live = self.rapid;
-            self.rt_ticks = 0.0;
+            self.fr_ticks = 0.0;
             out.key(self.output, true);
         }
     }
@@ -382,7 +387,7 @@ impl Action for KeyAction {
 /// Prints the key's pressure whenever it changes noticeably. Handy for finding
 /// good thresholds. Doesn't output anything.
 fn debug_print(key: &KeyState, _out: &mut Output) {
-    if (key.pressure - key.prev).abs() >= 0.005 || (key.pressure == 0.0) != (key.prev == 0.0) {
+    if (key.pressure - key.prev).abs() >= 0.05 || (key.pressure == 0.0) != (key.prev == 0.0) {
         eprintln!("[debug] hid 0x{:02X}: {:.2}", key.hid, key.pressure);
     }
 }

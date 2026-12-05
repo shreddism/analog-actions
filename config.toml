@@ -4,12 +4,18 @@
 # `action` and `swallow` are parameters for that action (see src/actions.rs
 # for the full list per action; mistyped parameters are rejected at startup).
 #
-# Pressure is 0.00 (up) to 1.00 (bottomed out).
+# Pressure is 0.0 (up) to 1.0 (bottomed out).
 
 [settings]
-poll_interval_ms = 1          # how often to read the keyboard
+idle_tick_ms = 1              # the loop is driven by keyboard reports; this is only how
+                              # long it waits with no report before ticking anyway
+                              # (keeps held-key actions like mouse_move running)
 toggle_key = "ScrollLock"     # turns everything on/off ("" = no toggle key)
-# keyboard = "/dev/input/event5"   # omit to auto-detect your Wooting
+# keyboard = "/dev/input/event5"    # key events to grab; omit to auto-detect your Wooting
+# analog_device = "/dev/hidraw3"    # analog interface to read; omit to auto-detect
+#                                   # (see: analog-actions --list-devices)
+realtime_priority = 0         # 1-99 = SCHED_FIFO for the main loop (lower wake-up jitter
+                              # under load; needs root/CAP_SYS_NICE/rtprio). 0 = off
 
 # ----------------------------------------------------------------
 # all is claudespeak, 
@@ -22,10 +28,11 @@ action = "key"
 rapid_trigger = true
 speed_adjust = true
 frequency_adjust = true
-freq_factor = 0.1
-freq_minticks = 25.0
-freq_maxticks = 75.0
+freq_factor = 0.05
+freq_minticks = 50.0
+freq_maxticks = 100.0
 actuation = 0.5
+speed_threshold = 0.10
 speed_actuation = 0.1
 release = 0.19
 speed_release = 0.04
@@ -40,10 +47,11 @@ action = "key"
 rapid_trigger = true
 speed_adjust = true
 frequency_adjust = true
-freq_factor = 0.1
-freq_minticks = 25.0
-freq_maxticks = 75.0
+freq_factor = 0.05
+freq_minticks = 50.0
+freq_maxticks = 100.0
 actuation = 0.5
+speed_threshold = 0.10
 speed_actuation = 0.1
 release = 0.19
 speed_release = 0.04
